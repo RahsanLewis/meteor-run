@@ -1,80 +1,142 @@
 import Phaser from 'phaser';
-import { CAMERA_ANCHOR, FLOOR_Y, MOVEMENT, VIEW } from '../config';
-import { boxesOverlap, hazardBox } from '../core/hazards';
-import { KeyboardControls, PLAYER_ONE_KEYS } from '../core/input';
-import { placeRooms, shuffle, type PlacedRoom } from '../core/level';
-import { createMotion, stepMovement } from '../core/movement';
-import { ROOMS } from '../data/rooms';
+import { CAMERA_ANCHOR, FLOOR_Y, MOVEMENT, VIEW, XP } from '../config';
+import { boxesOverlap, HAZARD_INFO, hazardBox, type Box } from '../core/hazards';
+import { KeyboardControls, PLAYER_ONE_KEYS, type PlayerInput } from '../core/input';
+import { stepMovement } from '../core/movement';
+import { Run } from '../core/run';
 import { LevelView } from './LevelView';
 
+interface Pickup {
+  shape: Phaser.GameObjects.Arc;
+  value: number;
+}
+
+/** Runs one attempt: connects input, game rules and physics, and draws the world. */
 export class GameScene extends Phaser.Scene {
+  private run!: Run;
   private controls!: KeyboardControls;
   private player!: Phaser.GameObjects.Rectangle;
   private body!: Phaser.Physics.Arcade.Body;
-  private motion = createMotion();
-  private rooms: PlacedRoom[] = [];
-  private roomIndex = 0;
-  private hazardTime = 0;
-  private shipX = 0;
   private level!: LevelView;
+  private pickups: Pickup[] = [];
+  private shipX = 0;
+  /** Seconds of hazard movement so far. Every hazard's position comes from this. */
+  private hazardTime = 0;
+  private lastFrameAt = 0;
 
   constructor() {
     super('game');
   }
 
   create(): void {
-    this.motion = createMotion();
-    this.roomIndex = 0;
+    this.run = new Run();
     this.hazardTime = 0;
-    this.rooms = placeRooms(shuffle(ROOMS));
-    this.shipX = this.rooms[this.rooms.length - 1].endX - 110;
-    this.level = new LevelView(this, this.rooms, this.shipX);
+    this.shipX = this.run.rooms[this.run.rooms.length - 1].endX - 110;
+    this.level = new LevelView(this, this.run.rooms, this.shipX);
+    this.createPickups();
+    this.createPlayer();
+    this.createControls();
+    this.scene.launch('hud', { run: this.run });
+    this.lastFrameAt = performance.now();
+  }
+
+  update(_time: number, delta: number): void {
+    // Real time, not Phaser's smoothed delta, so the countdown never drifts or pauses.
+    const now = performance.now();
+    this.run.tickCountdown((now - this.lastFrameAt) / 1000);
+    this.lastFrameAt = now;
+
+    if (!this.run.result) this.playFrame(this.controls.read(), delta / 1000);
+    if (this.run.result) {
+      this.scene.stop('hud');
+      this.scene.start('end', this.run.result);
+    }
+  }
+
+  private playFrame(input: PlayerInput, dt: number): void {
+    this.movePlayer(input, dt);
+    this.hazardTime += dt;
+    this.collectPickups();
+    this.checkExit();
+    this.keepInBounds();
+    this.level.drawHazards(this.hazardTime);
+    this.checkDeath();
+  }
+
+  private movePlayer(input: PlayerInput, dt: number): void {
+    const velocity = stepMovement(
+      this.run.player.motion, input, { speedMultiplier: 1, airJumps: 0 },
+      this.body.velocity, this.body.blocked.down, dt,
+    );
+    this.body.setVelocity(velocity.x, velocity.y);
+  }
+
+  private collectPickups(): void {
+    this.pickups = this.pickups.filter(({ shape, value }) => {
+      const box = { x: shape.x - shape.radius, y: shape.y - shape.radius, width: shape.radius * 2, height: shape.radius * 2 };
+      if (!boxesOverlap(this.playerBox(), box)) return true;
+      this.run.player.xp += value;
+      shape.destroy();
+      return false;
+    });
+  }
+
+  private checkExit(): void {
+    const goal = this.run.inFinalRoom ? this.shipX : this.run.currentRoom.endX;
+    if (this.player.x < goal) return;
+    this.level.closeDoor(this.run.roomIndex);
+    this.run.clearRoom();
+  }
+
+  /** The camera never moves back, and the player can't pass its left edge or re-enter an old room. */
+  private keepInBounds(): void {
+    const camera = this.cameras.main;
+    camera.scrollX = Math.max(camera.scrollX, this.player.x - VIEW.width * CAMERA_ANCHOR);
+    const minX = Math.max(camera.scrollX, this.run.currentRoom.startX) + MOVEMENT.playerWidth / 2;
+    if (this.player.x < minX) this.player.x = minX;
+  }
+
+  private checkDeath(): void {
+    if (this.player.y > VIEW.height + 60) this.run.finish(false, 'You fell into a pit.');
+    const { room, startX } = this.run.currentRoom;
+    const player = this.playerBox();
+    for (const hazard of room.hazards) {
+      const danger = hazardBox(hazard, this.hazardTime);
+      if (!danger || !boxesOverlap(player, { ...danger, x: danger.x + startX })) continue;
+      this.run.finish(false, HAZARD_INFO[hazard.kind].deathMessage);
+    }
+  }
+
+  private playerBox(): Box {
+    return { x: this.body.x, y: this.body.y, width: this.body.width, height: this.body.height };
+  }
+
+  private createPlayer(): void {
+    const { playerWidth, playerHeight, maxFallSpeed } = MOVEMENT;
+    this.player = this.add.rectangle(120, FLOOR_Y - playerHeight / 2, playerWidth, playerHeight, 0x7dcfff).setDepth(10);
+    this.physics.add.existing(this.player);
+    this.body = this.player.body as Phaser.Physics.Arcade.Body;
+    this.body.setMaxVelocityY(maxFallSpeed);
+    this.physics.add.collider(this.player, [this.level.ground, this.level.platforms]);
+  }
+
+  private createPickups(): void {
+    this.pickups = this.run.rooms.flatMap(({ room, startX }) => [
+      ...room.smallXp.map(([x, y]) => ({ shape: this.add.circle(startX + x, y, 8, 0x9ece6a), value: XP.small })),
+      ...room.bigXp.map(([x, y]) => ({
+        shape: this.add.circle(startX + x, y, 14, 0xffd866).setStrokeStyle(3, 0xffffff), value: XP.big,
+      })),
+    ]);
+  }
+
+  private createControls(): void {
     this.controls = new KeyboardControls(PLAYER_ONE_KEYS);
     const keyboard = this.input.keyboard!;
     keyboard.addCapture('SPACE,UP,DOWN,LEFT,RIGHT');
     keyboard.on('keydown', (event: KeyboardEvent) => this.controls.keyDown(event.code));
     keyboard.on('keyup', (event: KeyboardEvent) => this.controls.keyUp(event.code));
-
-    this.player = this.add.rectangle(120, FLOOR_Y - 20, MOVEMENT.playerWidth, MOVEMENT.playerHeight, 0x7dcfff);
-    this.player.setDepth(10);
-    this.physics.add.existing(this.player);
-    this.body = this.player.body as Phaser.Physics.Arcade.Body;
-    this.body.setMaxVelocityY(MOVEMENT.maxFallSpeed);
-    this.physics.add.collider(this.player, [this.level.ground, this.level.platforms]);
-  }
-
-  update(_time: number, delta: number): void {
-    const dt = delta / 1000;
-    const velocity = stepMovement(
-      this.motion, this.controls.read(), { speedMultiplier: 1, airJumps: 0 },
-      this.body.velocity, this.body.blocked.down, dt,
-    );
-    this.body.setVelocity(velocity.x, velocity.y);
-    this.hazardTime += dt;
-
-    const camera = this.cameras.main;
-    camera.scrollX = Math.max(camera.scrollX, this.player.x - VIEW.width * CAMERA_ANCHOR);
-    if (this.player.x >= this.rooms[this.roomIndex].endX && this.roomIndex < this.rooms.length - 1) {
-      this.level.closeDoor(this.roomIndex);
-      this.roomIndex += 1;
-    }
-    const minX = Math.max(camera.scrollX, this.rooms[this.roomIndex].startX) + MOVEMENT.playerWidth / 2;
-    if (this.player.x < minX) this.player.x = minX;
-
-    this.level.drawHazards(this.hazardTime);
-    if (this.touchesHazard() || this.player.y > VIEW.height + 60 || this.player.x > this.shipX) {
-      this.scene.restart();
-    }
-  }
-
-  private touchesHazard(): boolean {
-    const { room, startX } = this.rooms[this.roomIndex];
-    const box = {
-      x: this.body.x - startX, y: this.body.y, width: this.body.width, height: this.body.height,
-    };
-    return room.hazards.some((hazard) => {
-      const danger = hazardBox(hazard, this.hazardTime);
-      return danger !== null && boxesOverlap(box, danger);
-    });
+    const release = () => this.controls.releaseAll();
+    this.game.events.on(Phaser.Core.Events.BLUR, release);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.game.events.off(Phaser.Core.Events.BLUR, release));
   }
 }

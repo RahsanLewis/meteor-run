@@ -33,3 +33,14 @@ export const HAZARDS = {
   droneWidth: 38,
   droneHeight: 22,
 };
+
+/** Seconds for the whole run. */
+export const COUNTDOWN_SECONDS = 90;
+/** The countdown turns red at this many seconds. */
+export const COUNTDOWN_WARNING = 15;
+
+export const XP = {
+  small: 5,
+  big: 25,
+  roomClear: 10,
+};
