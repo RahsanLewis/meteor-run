@@ -1,0 +1,26 @@
+/** Every number you are likely to tune lives here. Distances are pixels, times are seconds. */
+
+export const VIEW = { width: 960, height: 540 };
+
+/** The y position of the ground surface. Smaller y is higher up. */
+export const FLOOR_Y = 460;
+
+export const MOVEMENT = {
+  playerWidth: 28,
+  playerHeight: 40,
+  runSpeed: 240,
+  groundAcceleration: 2600,
+  airAcceleration: 1900,
+  gravity: 1700,
+  jumpSpeed: 660,
+  maxFallSpeed: 900,
+  /** Releasing jump early multiplies upward speed by this, for short hops. */
+  jumpCutMultiplier: 0.45,
+  /** You can still jump this long after walking off a ledge. */
+  coyoteTime: 0.09,
+  /** A jump pressed this long before landing still counts. */
+  jumpBufferTime: 0.12,
+};
+
+/** How far from the left of the screen the player sits while running (0 to 1). */
+export const CAMERA_ANCHOR = 0.4;
