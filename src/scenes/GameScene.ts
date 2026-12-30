@@ -3,6 +3,7 @@ import { CAMERA_ANCHOR, FLOOR_Y, MOVEMENT, VIEW, XP } from '../config';
 import { boxesOverlap, HAZARD_INFO, hazardBox, type Box } from '../core/hazards';
 import { KeyboardControls, PLAYER_ONE_KEYS, type PlayerInput } from '../core/input';
 import { stepMovement } from '../core/movement';
+import { buyUpgrade, getStats, surviveHit } from '../core/player';
 import { Run } from '../core/run';
 import { LevelView } from './LevelView';
 
@@ -31,6 +32,7 @@ export class GameScene extends Phaser.Scene {
   create(): void {
     this.run = new Run();
     this.hazardTime = 0;
+    this.physics.world.resume();
     this.shipX = this.run.rooms[this.run.rooms.length - 1].endX - 110;
     this.level = new LevelView(this, this.run.rooms, this.shipX);
     this.createPickups();
@@ -46,16 +48,31 @@ export class GameScene extends Phaser.Scene {
     this.run.tickCountdown((now - this.lastFrameAt) / 1000);
     this.lastFrameAt = now;
 
-    if (!this.run.result) this.playFrame(this.controls.read(), delta / 1000);
+    const input = this.controls.read();
+    if (input.shopPressed) this.toggleShop();
+    if (this.run.shopOpen) {
+      for (const slot of input.buySlots) buyUpgrade(this.run.player, slot);
+    } else if (!this.run.result) {
+      this.playFrame(input, delta / 1000);
+    }
+    this.drawPlayer();
     if (this.run.result) {
       this.scene.stop('hud');
       this.scene.start('end', this.run.result);
     }
   }
 
+  /** Opening the shop freezes the whole room: physics stops and playFrame is skipped. */
+  private toggleShop(): void {
+    this.run.shopOpen = !this.run.shopOpen;
+    if (this.run.shopOpen) this.physics.world.pause();
+    else this.physics.world.resume();
+  }
+
   private playFrame(input: PlayerInput, dt: number): void {
     this.movePlayer(input, dt);
-    this.hazardTime += dt;
+    this.hazardTime += dt * getStats(this.run.player).hazardTimeScale;
+    this.run.player.safeLeft = Math.max(0, this.run.player.safeLeft - dt);
     this.collectPickups();
     this.checkExit();
     this.keepInBounds();
@@ -65,7 +82,7 @@ export class GameScene extends Phaser.Scene {
 
   private movePlayer(input: PlayerInput, dt: number): void {
     const velocity = stepMovement(
-      this.run.player.motion, input, { speedMultiplier: 1, airJumps: 0 },
+      this.run.player.motion, input, getStats(this.run.player),
       this.body.velocity, this.body.blocked.down, dt,
     );
     this.body.setVelocity(velocity.x, velocity.y);
@@ -103,8 +120,14 @@ export class GameScene extends Phaser.Scene {
     for (const hazard of room.hazards) {
       const danger = hazardBox(hazard, this.hazardTime);
       if (!danger || !boxesOverlap(player, { ...danger, x: danger.x + startX })) continue;
-      this.run.finish(false, HAZARD_INFO[hazard.kind].deathMessage);
+      if (!surviveHit(this.run.player, hazard.kind)) this.run.finish(false, HAZARD_INFO[hazard.kind].deathMessage);
     }
+  }
+
+  /** A gold outline shows an active shield. Fading shows the short safety after it breaks. */
+  private drawPlayer(): void {
+    this.player.setStrokeStyle(getStats(this.run.player).shielded ? 4 : 0, 0xffd866);
+    this.player.setAlpha(this.run.player.safeLeft > 0 ? 0.45 : 1);
   }
 
   private playerBox(): Box {

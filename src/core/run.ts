@@ -1,6 +1,7 @@
 import { COUNTDOWN_SECONDS, XP } from '../config';
 import { ROOMS } from '../data/rooms';
 import { Countdown } from './countdown';
+import type { HazardKind } from './hazards';
 import { placeRooms, shuffle, type PlacedRoom } from './level';
 import { createPlayer, type PlayerState } from './player';
 
@@ -16,6 +17,8 @@ export class Run {
   readonly rooms: PlacedRoom[];
   readonly player: PlayerState = createPlayer();
   roomIndex = 0;
+  /** While open, the room is frozen but the countdown is not. */
+  shopOpen = false;
   result: RunResult | null = null;
 
   constructor(random: () => number = Math.random) {
@@ -28,6 +31,11 @@ export class Run {
 
   get inFinalRoom(): boolean {
     return this.roomIndex === this.rooms.length - 1;
+  }
+
+  /** What to show in the next-room preview. */
+  get nextUp(): HazardKind | 'ship' {
+    return this.inFinalRoom ? 'ship' : this.rooms[this.roomIndex + 1].room.mainHazard;
   }
 
   /** Pays the clear bonus and moves on. Clearing the final room wins the run. */

@@ -44,3 +44,20 @@ export const XP = {
   big: 25,
   roomClear: 10,
 };
+
+export const UPGRADE_PRICES = {
+  doubleJump: 60,
+  speedBoost: 50,
+  slowField: 45,
+  hardHat: 35,
+  shield: 30,
+};
+
+export const UPGRADE_VALUES = {
+  speedBoostMultiplier: 1.3,
+  /** Lasers, rocks and drones run at this fraction of normal speed. */
+  slowFieldTimeScale: 0.6,
+};
+
+/** Seconds of safety after a shield absorbs a hit. Never protects against lava or pits. */
+export const SHIELD_SAFE_TIME = 1;

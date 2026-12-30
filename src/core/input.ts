@@ -5,8 +5,8 @@ export interface PlayerInput {
   jumpHeld: boolean;
   jumpPressed: boolean;
   shopPressed: boolean;
-  /** Zero-based shop slot chosen this frame, or null. */
-  buySlot: number | null;
+  /** Zero-based shop slots chosen this frame. Usually empty. */
+  buySlots: number[];
 }
 
 /** Physical key codes, so one player's controls are just data. */
@@ -53,13 +53,12 @@ export class KeyboardControls {
   read(): PlayerInput {
     const isHeld = (codes: string[]) => codes.some((code) => this.held.has(code));
     const wasPressed = (codes: string[]) => codes.some((code) => this.pressed.has(code));
-    const slot = this.keys.buy.findIndex((code) => this.pressed.has(code));
     const input: PlayerInput = {
       move: Number(isHeld(this.keys.right)) - Number(isHeld(this.keys.left)),
       jumpHeld: isHeld(this.keys.jump),
       jumpPressed: wasPressed(this.keys.jump),
       shopPressed: wasPressed(this.keys.shop),
-      buySlot: slot === -1 ? null : slot,
+      buySlots: this.keys.buy.flatMap((code, slot) => (this.pressed.has(code) ? [slot] : [])),
     };
     this.pressed.clear();
     return input;
