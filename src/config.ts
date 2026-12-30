@@ -24,3 +24,12 @@ export const MOVEMENT = {
 
 /** How far from the left of the screen the player sits while running (0 to 1). */
 export const CAMERA_ANCHOR = 0.4;
+
+export const HAZARDS = {
+  /** A laser flickers this long before switching on. */
+  laserWarning: 0.35,
+  laserWidth: 14,
+  rockRadius: 18,
+  droneWidth: 38,
+  droneHeight: 22,
+};
